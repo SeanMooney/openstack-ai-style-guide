@@ -2,7 +2,7 @@
 name: teim-review
 description: Use when reviewing OpenStack code changes using project guidance and the shared finding policy. Produce candidate findings, validated findings, and structured review artifacts for local use or Zuul CI.
 license: Apache-2.0
-compatibility: Requires git, Python 3.10 or newer, PyYAML, and jsonschema. Uses subagents when available; supports harnesses without them.
+compatibility: Requires git, Python 3.10 or newer, and PyYAML for context preparation. Report generation uses only the Python standard library. Uses subagents when available; supports harnesses without them.
 ---
 
 # Teim Review
@@ -10,7 +10,7 @@ compatibility: Requires git, Python 3.10 or newer, PyYAML, and jsonschema. Uses 
 Follow [references/workflow.md](references/workflow.md) for preparation,
 review, validation, and deterministic report generation.
 
-## Paths and scope
+## Paths And Scope
 
 - `skill_root` is the directory containing this installed `SKILL.md`.
   Resolve bundled scripts, references, and schemas from that directory.
@@ -25,35 +25,36 @@ review, validation, and deterministic report generation.
   `findings_only: true` stops after validated findings; the CI caller owns report
   assembly, rendering, and publication.
 
-## Review-only boundary
+## Review-Only Boundary
 
 Invoking this skill authorizes review and the required review artifacts only.
-Do not run project tests, linters, pre-commit, builds, benchmarks, or CI jobs
-unless the user explicitly requests them. Repository instructions describing
-checks for code changes do not authorize running those checks during review.
-Read existing tests and supplied CI results as evidence; report unavailable
-execution evidence as a limitation.
+Use static analysis by default: read source, tests, documentation, and supplied
+CI results. Do not run project tests, linters, pre-commit, builds, benchmarks,
+or CI jobs, or import or execute the code under review, unless the user
+explicitly requests that execution. This includes ad hoc snippets and minimal
+reproductions, even when described as read-only or not a test suite. Requests
+to explain, trace, or illustrate a finding do not authorize execution.
+Repository instructions describing checks for code changes do not authorize
+running those checks during review. Distinguish statically inferred behavior
+from supplied or explicitly authorized execution evidence.
 
 Do not broaden the requested revision or task scope, apply fixes, or perform
 unrelated audits. Read surrounding code only as needed to trace in-scope
-behavior. The bundled context-preparation, report-generation, and artifact
-schema-validation tools remain part of the review workflow.
+behavior. The bundled context-preparation and report-generation tools remain part of
+the review workflow.
 
 Pass this boundary to both reviewer and validator subagents. Delegation does
 not expand the authorized scope.
 
-## Review execution
+## Review Execution
 
 First inspect the harness's delegation tools and applicable permissions.
-When delegation is supported and permitted, you must use two distinct
-general-purpose subagents for the
-[reviewer](references/reviewer.md) and [validator](references/validator.md)
-roles when supported and permitted. Pass each role its bundled instructions,
-the finding policy, schema, prepared context, and absolute resource paths.
-Wait for candidate generation before starting the separate validator subagent.
-The parent coordinates and verifies artifacts; it must not replace either role
-with its own reasoning merely because the review is small or delegation takes
-longer. Use the native delegation tool, without requiring named agent files.
+When supported and permitted, use two distinct general-purpose subagents for
+[reviewer](references/reviewer.md) and [validator](references/validator.md), in
+that order. Follow the workflow's handoff instructions and use native delegation
+without named agent files. The parent coordinates and verifies artifacts; it
+must not replace either role because the review is small or delegation takes
+longer, perform a preliminary full review, or copy policy into handoff prompts.
 
 When subagents are unavailable or delegation is disallowed, execute both roles
 sequentially in the main thread. Write candidate findings before validating
@@ -70,7 +71,6 @@ the harness lacks delegation.
 Use the harness's existing model settings throughout. This skill does not
 select models, route work to cheaper models, or require named native agents.
 
-The [finding policy](references/finding-policy.md) owns review criteria.
-Read the [quick rules](references/quick-rules.md), relevant sections of the
-[comprehensive guide](references/comprehensive-guide.md), and applicable
-[knowledge overlays](references/knowledge/README.md) as coding references.
+The [finding policy](references/finding-policy.md) owns review criteria,
+required guidance reads, investigation limits, finding construction, and coverage
+reporting. Apply it to both roles and interactive follow-up questions.

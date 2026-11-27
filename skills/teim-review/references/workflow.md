@@ -19,11 +19,20 @@ absolute path is supplied. The target repository is a separate `project_dir`.
   are the corresponding files under `output_dir`.
 - Optional `findings_only` (default false) and `generate_html` (default true).
 
-Resolve all paths to absolute paths. Keep the target repository and installed
-skill resources distinct. Install required Python dependencies in an available
-environment; do not substitute model-authored context for deterministic tools.
+Resolve all paths to absolute paths and keep `project_dir` separate from
+installed skill resources. Context preparation requires PyYAML; report scripts
+use only the Python standard library. Select an available interpreter, record
+its absolute path, and substitute it for `python3` below when needed. Provision
+context-tool dependencies only within harness permissions, or report setup
+failure. Never install the reviewed project's dependencies to execute it or
+substitute model-authored context for deterministic preparation.
 
-## 1. Prepare scope and context
+Schemas define model output contracts. Pass them to Claude's structured-output
+interface when available and supply them to both roles. Do not pass schemas to
+report-generation scripts or add runtime schema validators. Full schema
+conformance is checked in tests.
+
+## 1. Prepare Scope And Context
 
 Create `output_dir`. If the caller supplies prepared context, verify and use it.
 Missing supplied artifacts are errors; do not silently use a different scope.
@@ -72,36 +81,61 @@ For uncommitted reviews, use the changed-files list, worktree diff, and
 untracked file contents as the review scope; historical commit summaries are
 background context only.
 
-## 2. Generate candidates
+## 2. Generate Candidates
 
 Execute `references/reviewer.md` once, in a supported subagent or the main
-thread as described in `SKILL.md`. Supply:
+thread as described in `SKILL.md`. Keep delegated handoffs path-based: supply
+resolved inputs and execution constraints, not a restatement of role or policy
+rules. Use this compact shape with absolute paths:
 
-- The prepared context and changed-file list.
-- The requested revision or worktree scope and `project_dir`.
-- Absolute paths to the finding policy, coding guidance, relevant knowledge,
-  `references/schemas/candidate-findings-schema.json`, and candidate output file.
+```text
+Execute the reviewer role at <reviewer.md>.
+skill_root: <installed skill directory>
+project_dir: <target repository>
+review_context_file: <review-context.json>
+changed_files_file: <changed-files.txt>
+zuul_context_file: <zuul-context.md>
+commit_summary_file: <commit-summary.md>
+project_guidelines_file: <project-guidelines.md>
+candidate_findings_schema: <candidate-findings-schema.json>
+candidate_findings_file: <candidate-findings.json>
+Use the exact prepared revision/baseline or supplied worktree scope.
+Read the role's required policy and guidance in full.
+Follow the review-only boundary at <SKILL.md>; do not delegate.
+```
 
-Write `candidate-findings.json`, including an empty findings list when there
-are no candidates. Verify it exists and conforms to the candidate schema before
-starting validation. Do not generate findings in parallel with validation.
+Include the selected artifact-tool interpreter and any caller-supplied scope,
+execution permissions, or resource overrides. Pass resolved paths for the
+finding policy, coding guidance, and knowledge when they differ from bundled
+defaults. Keep supplied prepared-artifact paths; `review-context.json` does not
+contain every path. Do not paste policy text or expand the packet into a second
+role prompt.
 
-## 3. Validate findings
+The parent verifies prepared inputs and coordinates the roles; candidate
+investigation belongs to the reviewer. Write `candidate-findings.json` before
+starting validation, including an empty findings list when appropriate.
+Require the policy's coverage statement in `context.review_basis` and confirm
+required guidance reads. An empty list does not waive either role or its reads.
+
+## 3. Validate Findings
 
 Execute `references/validator.md` once with the candidates and the same context,
-scope, and guidance. Write `validated-findings.json` conforming to
+scope, and guidance. Reuse the compact handoff with the validator role path,
+retain `candidate_findings_file` as input, and add `validated_findings_schema`
+and `validated_findings_file` for its output contract and destination.
+Write `validated-findings.json` conforming to
 `references/schemas/validated-findings-schema.json`. The validator may reject or revise
 candidates but must not introduce new findings.
 
-Validate both artifacts with Python's `jsonschema` library and the supplied
-schemas. Do not proceed with invalid artifacts or replace an unsuccessful
-review with an empty successful report.
+Verify that both artifacts exist and that execution completed successfully.
+Do not replace failed or missing results with an empty successful report. The
+roles follow the supplied schemas; they must not devise validation tools.
 
 If `findings_only` is true, return the validated findings object as the final
 response and stop here. Also write both findings artifacts. This lets CI own
 structured-output envelopes, report assembly, rendering, and publication.
 
-## 4. Assemble, normalize, and render
+## 4. Assemble, Normalize, And Render
 
 For full local reviews, use deterministic tooling:
 
@@ -115,22 +149,23 @@ python3 "$SKILL_ROOT/scripts/normalize_review_report.py" \
   --project-dir "$PROJECT_DIR" \
   --candidate-findings "$OUTPUT_DIR/candidate-findings.json" \
   --validated-findings "$OUTPUT_DIR/validated-findings.json" \
-  --schema "$SKILL_ROOT/references/schemas/review-report-schema.json" \
   --changed-files "$OUTPUT_DIR/changed-files.txt" \
   --output "$OUTPUT_DIR/review-report.json" \
   --diagnostics "$OUTPUT_DIR/review-validation.json"
 ```
 
-Honor supplied artifact paths and schema overrides. Validate the final report
-against `json_schema`. Deleted files remain in review scope, but a finding
-anchored to a path absent from `project_dir` is retained as HTML-only rather
-than published inline. `/COMMIT_MSG` remains a supported synthetic anchor.
+Honor supplied artifact paths. Deleted files remain in review scope, but
+anchors absent from `project_dir` are retained as HTML-only. `/COMMIT_MSG`
+remains a supported synthetic anchor. Normalization requires
+`--validated-findings`, including explicit accepted and rejected lists even
+when empty. Missing or failed results are execution failures, not optional
+diagnostics. Report scripts assemble and route data; they do not validate
+schemas.
 When HTML is requested:
 
 ```bash
 python3 "$SKILL_ROOT/scripts/render_html_from_json.py" \
-  "$OUTPUT_DIR/review-report.json" "$OUTPUT_DIR/review-report.html" \
-  --schema "$SKILL_ROOT/references/schemas/review-report-schema.json"
+  "$OUTPUT_DIR/review-report.json" "$OUTPUT_DIR/review-report.html"
 ```
 
 Report generation owns routing and statistics. The finding policy owns review
@@ -139,10 +174,27 @@ Publication to external services remains the caller's responsibility.
 
 ## Completion
 
-For a full review, summarize the scope, accepted/rejected finding counts,
-artifact paths, and whether review used subagents or the main thread. State
-missing context or failed steps that limit the result. Do not claim independent
-validation when both passes ran in the main thread.
-Identify the reviewer and validator subagents when delegated, or the specific
-capability or permission that required main-thread fallback. A supported and
-permitted delegation tool must be used for both roles.
+Summarize scope, accepted/rejected counts, artifact paths, execution mode, and
+material limits using the policy's coverage rules. Identify both subagents or
+the capability or permission requiring main-thread fallback. Preserve coverage
+in the saved report and HTML, not only the final reply.
+
+Use these assessment labels without implying merge approval:
+
+- `No findings`: a completed review accepted no findings. Distinguish zero
+  candidates from all candidates rejected in the summary.
+- `No retained findings`: publication filtering removed the remaining findings.
+  This label does not establish review completion.
+- `Incomplete`: completion evidence is missing. Failed execution remains an
+  error, not a clean report.
+
+## Interactive Follow-Up
+
+Apply the finding policy's challenge-handling rules when a user questions a
+finding. Answer the disputed premise directly, revisiting only the necessary
+evidence. An explanation or example request retains the static-analysis
+boundary. Provide a concise, paste-ready comment when requested, with a minimal
+input example where useful and any material scope qualification preserved.
+If a reassessment changes an accepted finding or its disposition, update the
+candidate and validated artifacts as appropriate and regenerate any reports
+already produced so the saved review agrees with the corrected conclusion.

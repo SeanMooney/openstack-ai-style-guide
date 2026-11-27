@@ -32,7 +32,6 @@ class TestRenderHtml(test.NoDBTestCase):
         self.render_html = test.load_script(
             'skills/teim-review/scripts/render_html_from_json.py'
         )
-        self.schema_path = pathlib.Path('skills/teim-review/references/schemas/review-report-schema.json')
 
     def _create_sample_review(self):
         """Create sample review data.
@@ -133,6 +132,59 @@ class TestRenderHtml(test.NoDBTestCase):
         html_content = self.render_html.render_html_template(review_data)
 
         self.assertThat(html_content, matchers.Contains('Confidence: 0.125'))
+
+    def test_empty_report_does_not_render_stale_minor_fix_assessment(self):
+        """Legacy empty reports cannot display stale merge caveats."""
+        review = self._create_sample_review()
+        for stats in ('statistics', 'statistics_html_only'):
+            review[stats] = dict.fromkeys(review[stats], 0)
+        review['issues'] = dict.fromkeys(review['issues'], [])
+        review['summary']['assessment'] = 'Ready with minor fixes'
+        review['summary']['priority_focus'] = 'Address remaining review notes'
+
+        html = self.render_html.render_html_template(review)
+
+        self.assertIn('No retained findings', html)
+        self.assertNotIn('Ready with minor fixes', html)
+        self.assertNotIn('Address remaining review notes', html)
+
+    def test_incomplete_assessment_is_preserved(self):
+        """An incomplete review must not display a clean assessment."""
+        normalizer = test.load_script(
+            'skills/teim-review/scripts/normalize_review_report.py'
+        )
+        report, _diagnostics = normalizer.normalize_report({})
+
+        html = self.render_html.render_html_template(report)
+
+        self.assertIn('Overall Assessment</strong>: Incomplete', html)
+        self.assertIn('Review completion and coverage were not established', html)
+        self.assertNotIn('No retained findings', html)
+
+    def test_summary_counts_html_only_findings(self):
+        """Zero inline findings must not hide HTML-only review concerns."""
+        review = self._create_sample_review()
+        review['statistics'] = dict.fromkeys(review['statistics'], 0)
+        review['statistics_html_only']['high'] = 1
+        review['statistics_html_only']['total'] = 1
+        review['issues']['high'] = review['issues'].pop('critical')
+        review['issues']['critical'] = []
+        review['summary']['assessment'] = 'Ready'
+
+        html = self.render_html.render_html_template(review)
+        summary = html.split('aria-label="Summary"', 1)[1]
+
+        self.assertIn('0 Critical, 1 High', summary)
+        self.assertIn('0 inline, 1 HTML-only', summary)
+        self.assertIn('Overall Assessment</strong>: Needs work', summary)
+
+    def test_coverage_text_is_escaped(self):
+        """Free-text coverage must not introduce markup into the report."""
+        review = self._create_sample_review()
+        review['summary']['detailed_summary'] = 'Read <script>policy</script>'
+        html = self.render_html.render_html_template(review)
+        self.assertIn('Read &lt;script&gt;policy&lt;/script&gt;', html)
+        self.assertNotIn('<script>policy</script>', html)
 
     def test_extract_review_data_from_wrapper(self):
         """Test extracting review data from Claude CLI wrapper."""
@@ -254,14 +306,15 @@ class TestRenderHtml(test.NoDBTestCase):
         self.assertThat(html, matchers.Contains('different scheduling decisions'))
         self.assertThat(html, matchers.Contains('release note before merge'))
 
-    def test_main_rejects_issue_without_schema_required_title(self):
-        """CLI rejects an issue without its schema-required title."""
+    def test_main_rejects_failed_execution_envelope(self):
+        """A failed model result cannot render as a successful review."""
         tempdir = pathlib.Path(self.useFixture(fixtures.TempDir()).path)
         json_file = tempdir / 'invalid-review.json'
         html_file = tempdir / 'invalid-review.html'
         review_data = self._create_sample_review()
-        review_data['issues']['critical'][0].pop('title')
-        json_file.write_text(json.dumps(review_data))
+        json_file.write_text(json.dumps({
+            'is_error': True, 'structured_output': review_data,
+        }))
 
         stderr = io.StringIO()
         with (
@@ -272,8 +325,6 @@ class TestRenderHtml(test.NoDBTestCase):
                     'render_html_from_json.py',
                     str(json_file),
                     str(html_file),
-                    '--schema',
-                    str(self.schema_path),
                 ],
             ),
             mock.patch.object(sys, 'stderr', stderr),
@@ -283,7 +334,7 @@ class TestRenderHtml(test.NoDBTestCase):
         self.assertThat(error.code, matchers.Equals(1))
         self.assertThat(
             stderr.getvalue(),
-            matchers.Contains("'title' is a required property"),
+            matchers.Contains('Expected a successful review object'),
         )
         self.assertThat(html_file.exists(), matchers.Equals(False))
 
@@ -305,8 +356,6 @@ class TestRenderHtml(test.NoDBTestCase):
                     'render_html_from_json.py',
                     str(json_file),
                     str(html_file),
-                    '--schema',
-                    str(self.schema_path),
                 ],
             ):
                 error = self.assertRaises(SystemExit, self.render_html.main)

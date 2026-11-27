@@ -183,7 +183,6 @@
           --project-dir {{ review_project_dir }}
           --candidate-findings {{ review_output_dir }}/candidate-findings.json
           --validated-findings {{ review_output_dir }}/validated-findings.json
-          --schema {{ style_guide_project }}/skills/teim-review/references/schemas/review-report-schema.json
           --changed-files {{ changed_files_file }}
           {% if changed_lines_available | default(false) %}
           --changed-lines {{ changed_lines_file }}
@@ -201,8 +200,6 @@
         ai_html_generation_html_report_file: "{{ html_report_file }}"
         ai_html_generation_review_output_dir: "{{ review_output_dir }}"
         ai_html_generation_style_guide_project: "{{ style_guide_project }}"
-        ai_html_generation_review_report_schema: >-
-          {{ style_guide_project }}/skills/teim-review/references/schemas/review-report-schema.json
 
     - name: Integrate with Zuul (comments and artifacts)
       ansible.builtin.include_role:

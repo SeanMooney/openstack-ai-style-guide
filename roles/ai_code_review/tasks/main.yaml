@@ -88,7 +88,9 @@
       (Agent or Task, depending on the CLI version) here.
       You must delegate candidate generation to one general-purpose subagent,
       wait for its artifact, then delegate validation to a distinct subagent.
-      Pass the bundled role instructions and shared policy to each subagent.
+      Use the workflow's compact path-based handoff for each subagent.
+      Pass absolute role, policy, context, schema, and artifact paths with
+      applicable scope and execution constraints; do not restate their rules.
       Main-thread fallback is not permitted for this CI invocation; report an
       execution failure if delegation cannot be completed.
       Keep the current model settings.

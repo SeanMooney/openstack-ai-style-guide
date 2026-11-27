@@ -1,8 +1,4 @@
-#!/usr/bin/env -S uv run --script
-# /// script
-# requires-python = ">=3.10"
-# dependencies = ["jsonschema>=4.23.0"]
-# ///
+#!/usr/bin/env python3
 # Copyright 2025 Sean Mooney
 #
 # Licensed under the Apache License, Version 2.0 (the "License"); you may
@@ -23,13 +19,11 @@ This script reads structured JSON review reports and generates WCAG AA
 compliant HTML with enhanced visual features including collapsible sections,
 larger badges, and color-coded backgrounds.
 
-Usage (with uv, no venv required):
-    ./skills/teim-review/scripts/render_html_from_json.py review-report.json review-report.html \
-        --schema skills/teim-review/references/schemas/review-report-schema.json -v
+Usage (no third-party dependencies):
+    ./skills/teim-review/scripts/render_html_from_json.py review-report.json review-report.html -v
 
 Usage (with plain python3):
-    python3 skills/teim-review/scripts/render_html_from_json.py review-report.json review-report.html \
-        --schema skills/teim-review/references/schemas/review-report-schema.json -v
+    python3 skills/teim-review/scripts/render_html_from_json.py review-report.json review-report.html -v
 """
 
 import argparse
@@ -38,7 +32,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List
 
-import jsonschema
+from review_summary import finding_assessment
 
 
 # WCAG AA compliant colors for carbon/slate + orange→pink theme
@@ -83,7 +77,7 @@ def render_html_template(review_data: Dict[str, Any]) -> str:
     positive_html = render_positive_observations(positive_observations)
     patch_level_html = render_patch_level_observations(patch_level)
     out_of_patch_html = render_out_of_patch_observations(out_of_patch)
-    summary_html = render_summary_section(summary, statistics)
+    summary_html = render_summary_section(summary, review_data)
 
     # Complete HTML document
     return f"""<!DOCTYPE html>
@@ -433,22 +427,33 @@ to a changed file line. They are also summarized in the Zuul change comment.</p>
 """
 
 
-def render_summary_section(summary: Dict[str, str], statistics: Dict[str, int]) -> str:
+def render_summary_section(
+    summary: Dict[str, str], review_data: Dict[str, Any],
+) -> str:
     """Render summary section."""
-    assessment = escape_html(summary.get('assessment', 'N/A'))
-    priority_focus = escape_html(summary.get('priority_focus', 'N/A'))
+    statistics = review_data.get('statistics', {})
+    html_stats = review_data.get('statistics_html_only', {})
+    current = finding_assessment(review_data)
+    if summary.get('assessment') == 'Incomplete' or (current['assessment'] == 'No retained findings'
+          and summary.get('assessment') == 'No findings'):
+        current = summary
+    assessment = escape_html(current['assessment'])
+    priority_focus = escape_html(current['priority_focus'])
     detailed_summary = escape_html(summary.get('detailed_summary', 'N/A'))
 
-    critical = statistics.get('critical', 0)
-    high = statistics.get('high', 0)
-    warnings = statistics.get('warnings', 0)
-    suggestions = statistics.get('suggestions', 0)
+    critical = statistics.get('critical', 0) + html_stats.get('critical', 0)
+    high = statistics.get('high', 0) + html_stats.get('high', 0)
+    warnings = statistics.get('warnings', 0) + html_stats.get('warnings', 0)
+    suggestions = statistics.get('suggestions', 0) + html_stats.get('suggestions', 0)
+    inline_total = statistics.get('total', 0)
+    html_total = html_stats.get('total', 0)
 
     return f"""<section role="region" aria-label="Summary">
 <h2>Summary</h2>
 <ul>
-<li><strong>Total Issues</strong>: {critical} Critical, {high} High, {warnings} Warnings,
+<li><strong>Retained Findings</strong>: {critical} Critical, {high} High, {warnings} Warnings,
 {suggestions} Suggestions</li>
+<li><strong>Publication</strong>: {inline_total} inline, {html_total} HTML-only</li>
 <li><strong>Overall Assessment</strong>: {assessment}</li>
 <li><strong>Priority Focus</strong>: {priority_focus}</li>
 </ul>
@@ -901,12 +906,6 @@ def main():
         help="Output HTML file path"
     )
     parser.add_argument(
-        "--schema",
-        required=True,
-        type=Path,
-        help="JSON schema used to validate the review report"
-    )
-    parser.add_argument(
         "-v", "--verbose",
         action="store_true",
         help="Enable verbose output"
@@ -924,7 +923,10 @@ def main():
         print(f"Error: Invalid JSON: {e}", file=sys.stderr)
         sys.exit(1)
 
-    # Extract review data from Claude CLI wrapper if present
+    # Reject failed execution before unwrapping its payload.
+    if not isinstance(raw_data, dict) or raw_data.get('is_error'):
+        print("Error: Expected a successful review object", file=sys.stderr)
+        sys.exit(1)
     review_data = extract_review_data(raw_data)
 
     if not isinstance(review_data, dict):
@@ -939,28 +941,6 @@ def main():
         print(
             "Error: structured_output field exists but is not a dictionary",
             file=sys.stderr
-        )
-        sys.exit(1)
-
-    try:
-        schema = load_json_with_trailing_text(args.schema)
-        jsonschema.Draft202012Validator.check_schema(schema)
-        jsonschema.validate(review_data, schema)
-    except (FileNotFoundError, json.JSONDecodeError) as exc:
-        print(f"Error: Unable to load review schema: {exc}", file=sys.stderr)
-        sys.exit(1)
-    except jsonschema.SchemaError as exc:
-        print(
-            f"Error: Invalid review schema: {exc.message}", file=sys.stderr
-        )
-        sys.exit(1)
-    except jsonschema.ValidationError as exc:
-        location = '.'.join(str(part) for part in exc.absolute_path)
-        location = location or '<root>'
-        print(
-            f"Error: Review report does not match schema at {location}: "
-            f"{exc.message}",
-            file=sys.stderr,
         )
         sys.exit(1)
 

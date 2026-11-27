@@ -4,6 +4,10 @@ This repository packages an AI review system for OpenStack projects. The
 primary product is the review workflow, not the legacy generic style-guide
 documentation.
 
+Use Title Case for Markdown document titles and section headings, including
+skill and prompt documentation. This overrides sentence-case advice from
+prose-cleanup skills.
+
 ## What Is Authoritative
 
 - `references/` contains canonical external policy snapshots.

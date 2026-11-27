@@ -200,7 +200,10 @@ class TestInstallCodexSkill(test.NoDBTestCase):
         run('git', 'commit', '-m', 'change')
 
         def script(name, *args):
-            return run(sys.executable, str(skill / 'scripts' / name), *args)
+            # Report generation must work without site packages. Preparation
+            # separately uses PyYAML to read supplied inventory and guidance.
+            flags = [] if name == 'prepare_review_artifacts.py' else ['-S']
+            return run(sys.executable, *flags, str(skill / 'scripts' / name), *args)
 
         changed = output / 'changed-files.txt'
         script('detect_changed_files.py', str(project), '--output', str(changed))
@@ -265,13 +268,12 @@ class TestInstallCodexSkill(test.NoDBTestCase):
                '--project-dir', str(project),
                '--candidate-findings', str(output / 'candidate-findings.json'),
                '--validated-findings', str(output / 'validated-findings.json'),
-               '--changed-files', str(changed), '--schema', str(schema_path),
+               '--changed-files', str(changed),
                '--output', str(report_path),
                '--diagnostics', str(output / 'review-validation.json'))
         report = json.loads(report_path.read_text())
         jsonschema.validate(report, json.loads(schema_path.read_text()))
         self.assertEqual(1, report['statistics_html_only']['total'])
         html = output / 'review-report.html'
-        script('render_html_from_json.py', str(report_path), str(html),
-               '--schema', str(schema_path))
+        script('render_html_from_json.py', str(report_path), str(html))
         self.assertIn(finding['description'], html.read_text())
